@@ -1,9 +1,33 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Nunito+Sans:wght@400;500;600;700;800;900&display=swap');
 @import 'tailwindcss';
+
+@theme {
+  --font-display: 'Cinzel', Georgia, serif;
+  --font-sans: 'Nunito Sans', system-ui, sans-serif;
+}
+
+@keyframes box-shake {
+  0%, 100% { transform: rotate(0); }
+  22%, 56% { transform: rotate(-10deg) translateY(-4px); }
+  38%, 74% { transform: rotate(9deg) translateY(-7px); }
+}
 
 @layer base {
   html {
+    color-scheme: dark;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background: #100c19;
+    color: #f3e8ff;
+    font-family: var(--font-sans);
+    font-size: 14px;
+  }
+
+  button:enabled {
+    cursor: pointer;
   }
 
   :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
