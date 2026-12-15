@@ -39,7 +39,10 @@ const wingColors = [['#ffb3db','#c6b3fa','#fcdd91'],['#ffe698','#fca3d9','#f7b28
 const cycle = (n: number) => n - Math.floor(n)
 const TAU = Math.PI * 2
 
-type Environment = { grass: HTMLCanvasElement[]; glows: HTMLCanvasElement[]; motes: HTMLCanvasElement[] }
+type Environment = {
+  grass: HTMLCanvasElement[]; water: HTMLCanvasElement[]; glows: HTMLCanvasElement[];
+  motes: HTMLCanvasElement[]; wings: HTMLCanvasElement[]; leaves: HTMLCanvasElement[];
+}
 const cache = new WeakMap<HTMLImageElement, Environment>()
 
 function layer(scene: HTMLImageElement, width: number, height: number) {
@@ -64,6 +67,29 @@ function stamp(scene: HTMLImageElement, color: string, size: number, core = fals
   return canvas
 }
 
+function wingStamp(scene: HTMLImageElement, color: string) {
+  const canvas=layer(scene,24,32), ctx=canvas.getContext('2d')
+  if(!ctx)return canvas
+  ctx.scale(2,2);ctx.translate(0,8)
+  ctx.fillStyle=color
+  ctx.beginPath();ctx.moveTo(0,1);ctx.bezierCurveTo(2,-6,12,-8,10,-2)
+  ctx.quadraticCurveTo(9,1,5,1);ctx.quadraticCurveTo(9,3,6,6)
+  ctx.quadraticCurveTo(3,8,0,1);ctx.fill()
+  ctx.fillStyle='#fff4ff';ctx.globalAlpha=.7
+  ctx.beginPath();ctx.ellipse(6.1,-2.8,2.65,1,-.48,0,TAU);ctx.fill()
+  return canvas
+}
+
+function leafStamp(scene: HTMLImageElement, color: string) {
+  const canvas=layer(scene,24,20), ctx=canvas.getContext('2d')
+  if(!ctx)return canvas
+  ctx.scale(2,2);ctx.translate(6,5)
+  ctx.fillStyle=color
+  ctx.beginPath();ctx.moveTo(-4,2);ctx.quadraticCurveTo(-4,-3,4,-4);ctx.quadraticCurveTo(5,1,-2,2);ctx.closePath();ctx.fill()
+  ctx.strokeStyle='#f5de9f';ctx.lineWidth=.45;ctx.beginPath();ctx.moveTo(-5,3);ctx.lineTo(2,-2);ctx.stroke()
+  return canvas
+}
+
 function prepare(scene: HTMLImageElement, world: number): Environment {
   const found = cache.get(scene)
   if(found)return found
@@ -81,18 +107,46 @@ function prepare(scene: HTMLImageElement, world: number): Environment {
     ctx.fillStyle=mask;ctx.fillRect(-1,-1,2,2);ctx.restore()
     return canvas
   })
-  const glows = lights[world].map(([, , , color])=>stamp(scene,color,64))
-  const result={grass,glows,motes:[stamp(scene,'#ffe58b',14,true),stamp(scene,'#9bf8f3',14,true)]}
+  const falls=waterfalls[world].map(([topX,topY,footX,footY,width])=>{
+    const w=width-2,h=32,x=topX+(footX-topX)*.45,y=topY+(footY-topY)*.45
+    const canvas=layer(scene,w,h),ctx=canvas.getContext('2d')
+    if(!ctx)return canvas
+    ctx.drawImage(scene,(x-w/2)*sx,(y-h/2)*sy,w*sx,h*sy,0,0,w,h)
+    ctx.globalCompositeOperation='destination-in'
+    ctx.translate(w/2,h/2);ctx.scale(w/2,h/2)
+    const mask=ctx.createRadialGradient(0,0,.23,0,0,1)
+    mask.addColorStop(0,'#000');mask.addColorStop(1,'#0000')
+    ctx.fillStyle=mask;ctx.fillRect(-1,-1,2,2)
+    return canvas
+  })
+  const colors = new Map<string,HTMLCanvasElement>()
+  const glows = lights[world].map(([, , , color])=>{
+    const existing=colors.get(color)
+    if(existing)return existing
+    const glow=stamp(scene,color,64);colors.set(color,glow);return glow
+  })
+  const result={
+    grass,water:falls,glows,motes:[stamp(scene,'#ffe58b',14,true),stamp(scene,'#9bf8f3',14,true)],
+    wings:wingColors[world].map(color=>wingStamp(scene,color)),
+    leaves:leafColors[world].map(color=>leafStamp(scene,color)),
+  }
   cache.set(scene,result)
   return result
 }
 
-function water(ctx: CanvasRenderingContext2D, [topX,topY,footX,footY,width]: Waterfall, t: number) {
+function water(ctx: CanvasRenderingContext2D, [topX,topY,footX,footY,width]: Waterfall, t: number, texture: HTMLCanvasElement) {
   const length=footY-topY
   // Clip the vertical streaks to the painted ribbon; splashes sit on the pool.
   ctx.save()
   ctx.beginPath();ctx.moveTo(topX-width*.52,topY+1);ctx.lineTo(topX+width*.49,topY-2)
   ctx.lineTo(footX+width*.54,footY+1);ctx.lineTo(footX-width*.53,footY+1);ctx.closePath();ctx.clip()
+  // Move feathered samples of the painted waterfall underneath the faster foam.
+  for(let i=0;i<4;i++){
+    const p=cycle(t*.53+i*.25), slide=p*(length+42)-21
+    const x=topX+(footX-topX)*slide/length-width*.46
+    ctx.globalAlpha=.42*Math.sin(p*Math.PI)
+    ctx.drawImage(texture,x,topY+slide-22,width*.92,44)
+  }
   ctx.lineCap='round';ctx.strokeStyle='#c2f7ff';ctx.lineWidth=.95
   for(let i=0;i<12;i++){
     const p=cycle(t*(.72+(i%4)*.087)+i*.618), tail=7+i%5*3
@@ -116,21 +170,17 @@ function water(ctx: CanvasRenderingContext2D, [topX,topY,footX,footY,width]: Wat
   }
 }
 
-function butterfly(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, i: number, color: string) {
+function butterfly(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, i: number, wing: HTMLCanvasElement) {
   const phase = t*(.69+i*.13)+i*3.8
-  const flap = .25+.75*Math.abs(Math.cos(t*11+i*4))
+  const flight = .5+.5*Math.sin(phase*.73)
+  const flap = .28+.84*Math.abs(Math.cos(t*9+Math.sin(phase*.73)*2.2+i*4))
   ctx.save()
-  ctx.translate(x+Math.sin(phase)*25+Math.sin(phase*1.7)*10, y+Math.cos(phase*1.27)*15+Math.sin(t*3+i)*2.2)
+  ctx.translate(x+Math.sin(phase)*25+Math.sin(phase*1.7)*10, y+Math.cos(phase*1.27)*15+Math.sin(t*3+i)*2.2*flight)
   ctx.rotate(Math.cos(phase)*.58)
-  ctx.globalAlpha=.78
+  ctx.globalAlpha=.87
   for(let side=-1;side<=1;side+=2){
     ctx.save();ctx.scale(side*flap,1)
-    ctx.fillStyle=color
-    ctx.beginPath();ctx.moveTo(0,1);ctx.bezierCurveTo(2,-5,12,-8,9,-2)
-    ctx.quadraticCurveTo(8,1,5,1);ctx.quadraticCurveTo(9,3,6,6)
-    ctx.quadraticCurveTo(3,8,0,1);ctx.fill()
-    ctx.fillStyle='#fff4ff';ctx.globalAlpha=.7
-    ctx.beginPath();ctx.ellipse(5.9,-2.7,2.35,.9,-.48,0,TAU);ctx.fill()
+    ctx.drawImage(wing,0,-8,12,16)
     ctx.restore()
   }
   ctx.fillStyle='#49364e';ctx.beginPath();ctx.ellipse(0,0,1,2.9,-.1,0,TAU);ctx.fill()
@@ -153,10 +203,10 @@ export function paintEnvironment(ctx: CanvasRenderingContext2D, scene: HTMLImage
     ctx.drawImage(layers.grass[i],0,0,w,h)
     ctx.restore()
   })
-  waterfalls[world].forEach(fall=>water(ctx,fall,t))
+  waterfalls[world].forEach((fall,i)=>water(ctx,fall,t,layers.water[i]))
   lights[world].forEach(([x,y,r,color,crystal],i)=>{
     const pulse=.5+.5*Math.sin(t*(1+i%4*.19)+i*2.31)
-    ctx.globalAlpha=.11+.25*pulse
+    ctx.globalAlpha=.11+.30*pulse
     ctx.drawImage(layers.glows[i],x-r,y-r,r*2,r*2)
     if(crystal){
       // Short, staggered facet glints keep the crystals distinct from the cap glow.
@@ -177,17 +227,15 @@ export function paintEnvironment(ctx: CanvasRenderingContext2D, scene: HTMLImage
     const size=i%4===0?15:11
     ctx.drawImage(layers.motes[world===2||world===3||i%5===0?1:0],x-size/2,y-size/2,size,size)
   }
-  butterflyHomes[world].forEach(([x,y],i)=>butterfly(ctx,x,y,t,i,wingColors[world][i]))
+  butterflyHomes[world].forEach(([x,y],i)=>butterfly(ctx,x,y,t,i,layers.wings[i]))
   for(let i=0;i<leafCounts[world];i++){
     const p=cycle(t*(.061+i%5*.014)+i*.618), phase=t*(1.7+i%3*.25)+i*5
-    const x=28+cycle(i*.381+world*.15)*680+Math.sin(phase*.59)*21+51*p
+    const x=28+cycle(i*.381+world*.15)*680+Math.sin(phase*.59)*21+51*p+Math.sin(t*1.65+i)*5
     const y=p*456-8+Math.cos(phase)*9
     ctx.save()
     ctx.translate(x,y);ctx.rotate(phase*.42+Math.sin(phase)*.8);ctx.scale(.27+.73*Math.abs(Math.cos(phase)),1)
     ctx.globalAlpha=.73*Math.min(1,p*12,(1-p)*12)
-    ctx.fillStyle=leafColors[world][i%leafColors[world].length]
-    ctx.beginPath();ctx.moveTo(-4,2);ctx.quadraticCurveTo(-4,-3,4,-4);ctx.quadraticCurveTo(5,1,-2,2);ctx.closePath();ctx.fill()
-    ctx.strokeStyle='#f5de9f';ctx.lineWidth=.45;ctx.beginPath();ctx.moveTo(-5,3);ctx.lineTo(2,-2);ctx.stroke()
+    ctx.drawImage(layers.leaves[i%layers.leaves.length],-6,-5,12,10)
     ctx.restore()
   }
   ctx.restore()

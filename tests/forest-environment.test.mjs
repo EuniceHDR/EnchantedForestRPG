@@ -24,12 +24,16 @@ function canvasContext() {
 
 function mapImage(w,h) {
   let preparations=0
+  const preparedLayers=[]
   const image={naturalWidth:w,naturalHeight:h,ownerDocument:{createElement(tag) {
     assert.equal(tag,'canvas')
     preparations++
-    return {getContext:()=>canvasContext().ctx}
+    const {ctx,calls}=canvasContext()
+    const layer={getContext:()=>ctx}
+    preparedLayers.push({layer,calls})
+    return layer
   }}}
-  return {image,preparations:()=>preparations}
+  return {image,preparations:()=>preparations,preparedLayers}
 }
 
 test('each world animates with bounded draw work and cached artwork patches',()=>{
@@ -41,10 +45,13 @@ test('each world animates with bounded draw work and cached artwork patches',()=
     assert.ok(prepared>0)
     assert.ok(first.some(([method])=>method==='drawImage'))
     assert.equal(first.some(([method])=>method==='clip'),i===0||i===2)
+    const waterfallSamples=art.preparedLayers.filter(({layer,calls})=>layer.height===32&&calls.some(([method])=>method==='drawImage'))
+    assert.equal(waterfallSamples.length,i===0?1:i===2?2:0)
     paintEnvironment(ctx,art.image,i,.53,1000,550,false)
     assert.equal(art.preparations(),prepared)
     assert.notDeepEqual(calls,first)
     assert.ok(calls.length<500)
+    assert.equal(calls.some(([method])=>method==='createRadialGradient'),false)
     assert.equal(stack.length,0)
     assert.equal(ctx.globalAlpha,1)
   }
