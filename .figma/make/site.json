@@ -1,1 +1,10 @@
-{}
+{
+  "description": "Fully playable 2D mobile RPG with 50 levels across 5 fantasy worlds. Battle enemies, collect treasures, customize characters, and progress through engaging quests with dynamic gameplay mechanics and vibrant cartoon graphics.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
