@@ -1,3 +1,5 @@
+import { paintEnvironment } from './forest-environment.ts'
+
 export const W = 1000, H = 550
 export const worlds = [
   { name: 'Whispering Woods', icon: 'tree', color: '#9ce7b9', enemy: 'Bramble Sprite', boss: 'Ancient Thornback', title: 'A Spark in the Woods' },
@@ -219,7 +221,10 @@ const visible = (img: HTMLImageElement | undefined) => img?.complete && img.natu
 export function paint(ctx: CanvasRenderingContext2D, g: Game, art: ReturnType<typeof getImages>, save: Save, ambient: number, still: boolean, spriteStretch=1) {
   const t=still?0:ambient, scene=art[`world-${g.world}`]
   ctx.clearRect(0,0,W,H)
-  if(visible(scene)) ctx.drawImage(scene,0,0,W,H)
+  if(visible(scene)) {
+    ctx.drawImage(scene,0,0,W,H)
+    paintEnvironment(ctx,scene,g.world,ambient,W,H,still)
+  }
   else {
     const grass=ctx.createRadialGradient(W*.5,H*.52,28,W*.5,H*.52,W*.6)
     grass.addColorStop(0,['#537b39','#a25b43','#28496f','#464471','#71634f'][g.world]);grass.addColorStop(1,'#112e30')
@@ -231,15 +236,6 @@ export function paint(ctx: CanvasRenderingContext2D, g: Game, art: ReturnType<ty
   ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H)
   const ellipse=(x:number,y:number,rx:number,ry:number,color:string)=>{ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,7);ctx.fill()}
   const glow=(x:number,y:number,r:number,color:string)=>{const a=ctx.createRadialGradient(x,y,0,x,y,r);a.addColorStop(0,color);a.addColorStop(1,`${color.slice(0,7)}00`);ctx.fillStyle=a;ctx.fillRect(x-r,y-r,r*2,r*2)}
-  for(let i=0;i<43;i++) {
-    const x=(73.9+i*137.53)%W+Math.sin(t*.85+i)*13,y=(55+i*79.73)%H+Math.cos(t*.62+i*3)*10
-    ctx.globalAlpha=.33+(Math.sin(t*2+i*7)+1)*.28;glow(x,y,6,i%4===0?'#82fbe287':'#ffe48d93');ellipse(x,y,i%6===0?1.8:1.15,1.2,i%4===0?'#83ffdd':'#fff2a4')
-  }
-  ctx.globalAlpha=1
-  if(g.world===0) for(let i=0;i<13;i++){
-    const x=930+Math.sin(i*4)*9, y=22+((i*19+t*60)%142)
-    ctx.fillStyle='#a1ffff42';ctx.fillRect(x,y,1.5,7+i%4)
-  }
   const polygon=(points:number[][], fill:string|CanvasGradient, stroke?:string)=>{
     ctx.fillStyle=fill;ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fill()
     if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.6;ctx.stroke()}
