@@ -1,0 +1,74 @@
+name: Deploy Enchanted Forest RPG to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source and original artwork
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test game logic
+        run: node --experimental-strip-types --test tests/*.test.mjs
+      - name: Prepare standalone build
+        shell: bash
+        run: |
+          cat > vite.pages.config.ts <<'EOF'
+          import { defineConfig } from 'vite'
+          import react from '@vitejs/plugin-react'
+          import tailwindcss from '@tailwindcss/vite'
+          export default defineConfig({ plugins: [react(), tailwindcss()] })
+          EOF
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs'
+          const file = 'src/forest.ts'
+          const source = fs.readFileSync(file, 'utf8')
+          const original = '/forest/${name}.webp'
+          const replacement = '${import.meta.env.BASE_URL}forest/${name}.webp'
+          if (source.includes(original)) fs.writeFileSync(file, source.replace(original, replacement))
+          else if (!source.includes(replacement)) throw Error('Forest asset path changed; review build configuration')
+          for (const name of ['hero','fox','goblin','slime','chest','open','world-0','world-1','world-2','world-3','world-4']) {
+            const data = fs.readFileSync('public/forest/' + name + '.webp')
+            if (data.toString('ascii',0,4) !== 'RIFF' || data.toString('ascii',8,12) !== 'WEBP') throw Error('Missing or unhydrated artwork: ' + name)
+          }
+          EOF
+      - name: Build website
+        run: pnpm exec vite build --config vite.pages.config.ts --base "/${GITHUB_REPOSITORY#*/}/"
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
