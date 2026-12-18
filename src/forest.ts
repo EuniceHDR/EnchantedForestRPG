@@ -16,6 +16,7 @@ type Spark = Point & { vx: number; vy: number; life: number; color: string }
 type Spell = Point & { vx: number; vy: number; life: number }
 type Hazard = Point & { r: number; life: number; max: number }
 export type Save = {
+  checkpoints?: Partial<Record<number, Game>>;
   coins: number; gems: number; unlocked: number; level: number; cleared: number[]; flies: number; kills: number; chests: number;
   potions: number; power: number; outfits: string[]; outfit: string; pets: string[]; pet: string; wheelDay: string;
   day: string; dayFlies: number; dayKills: number; daily: string[]; badges: string[]; music: boolean; sound: boolean; tutorial: boolean;
@@ -80,6 +81,22 @@ export function createGame(level: number): Game {
     chest:{x:664,y:380}, opened:false, openTime:0, key:false, flies:0, kills:0, gems:0, bossDown:false,
     goals, status:'playing', sparks:[], spells:[], hazards:[], bossTimer:3.8, moved:false, attacked:false }
 }
+export function resumeLevel(save: Save, level: number): Game {
+  const checkpoint = save.checkpoints?.[level]
+  if (checkpoint?.status !== 'playing' || checkpoint.level !== level || !checkpoint.started) return createGame(level)
+  return { ...structuredClone(checkpoint), moving: false, running: false }
+}
+
+export function saveLevel(save: Save, game: Game): Save {
+  const checkpoints = { ...save.checkpoints }
+  if (game.status === 'playing' && game.started) {
+    checkpoints[game.level] = { ...structuredClone(game), moving: false, running: false, sparks: [] }
+  } else {
+    delete checkpoints[game.level]
+  }
+  return { ...save, checkpoints }
+}
+
 export function progress(g: Game, goal: Goal) {
   return Math.min(goal.target, ({fly:g.flies, chest:+g.opened, kill:g.kills, gem:g.gems, boss:+g.bossDown})[goal.kind])
 }

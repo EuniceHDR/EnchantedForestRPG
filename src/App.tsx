@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { act, createGame, dayKey, forestAsset, getImages, H, load, paint, progress, refreshDay, step, W, worlds, type Event, type Game, type Save } from './forest'
+import { act, createGame, dayKey, forestAsset, getImages, H, load, paint, progress, refreshDay, resumeLevel, saveLevel, step, W, worlds, type Event, type Game, type Save } from './forest'
 
 const icons: Record<string,string> = {
   logo:'M12 2l8 4.4v6.2c0 4.6-3.1 7.8-8 9.4-4.9-1.6-8-4.8-8-9.4V6.4L12 2Z M12 5.5l1.4 4.3 4.1 1.4-4.1 1.4L12 17l-1.4-4.4-4.1-1.4 4.1-1.4L12 5.5Z',
@@ -95,17 +95,21 @@ function tone(a: AudioNotes, hz:number, time:number, volume:number, type:Oscilla
 }
 export default function App() {
   const [save,setSave]=useState(load), saved=useRef(save)
-  const game=useRef<Game>(createGame(save.level)), [,redraw]=useState(0)
-  const canvas=useRef<HTMLCanvasElement>(null), [modal,setModal]=useState<Modal|null>(null), modalRef=useRef<Modal|null>(null)
+  const [initialGame]=useState(()=>resumeLevel(save,save.level))
+  const game=useRef<Game>(initialGame), [,redraw]=useState(0)
+  const canvas=useRef<HTMLCanvasElement>(null), [modal,setModal]=useState<Modal|null>(initialGame.started?'Paused':null), modalRef=useRef<Modal|null>(initialGame.started?'Paused':null)
   const keys=useRef(new Set<string>()), joystick=useRef({x:0,y:0}), hold=useRef(false), audio=useRef<AudioNotes|null>(null)
   const [message,setMessage]=useState(''), toastTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
   const [mapWorld,setMapWorld]=useState(Math.floor((save.level-1)/10))
   const [wheel,setWheel]=useState(0), [reward,setReward]=useState(''),[rolling,setRolling]=useState<'wheel'|'box'|null>(null),[boxOpen,setBoxOpen]=useState(false)
   const g=game.current,world=worlds[g.world]
-  const mutate=(update:(old:Save)=>Save)=>{
-    const next=update(refreshDay(saved.current));saved.current=next;setSave(next)
-    try {localStorage.setItem('enchanted-forest-v1',JSON.stringify(next))}catch{/* Session remains playable. */}
+  const persist=(next:Save)=>{
+    saved.current=next;setSave(next)
+    try {localStorage.setItem('enchanted-forest-v1',JSON.stringify(next));return true}
+    catch {return false}
   }
+  const mutate=(update:(old:Save)=>Save)=>persist(saveLevel(update(refreshDay(saved.current)),game.current))
+  const checkpoint=()=>mutate(s=>s)
   const show=(m:Modal|null)=>{keys.current.clear();joystick.current={x:0,y:0};hold.current=false;modalRef.current=m;setModal(m);setMessage('')}
   const announce=(text:string)=>{
     setMessage(text);if(toastTimer.current)clearTimeout(toastTimer.current)
@@ -117,9 +121,11 @@ export default function App() {
       if(audio.current.ctx.state==='suspended') void audio.current.ctx.resume().catch(()=>{})
     } catch {/* Audio is optional on unsupported devices. */}
   }
-  const start=(level:number)=>{
+  const start=(level:number,restart=false)=>{
     if(level>saved.current.unlocked || level<1 || level>50)return
-    game.current=createGame(level);mutate(s=>({...s,level}));setMapWorld(Math.floor((level-1)/10));setMessage('');show(null);redraw(i=>i+1)
+    const previous=saveLevel(saved.current,game.current)
+    game.current=restart?createGame(level):resumeLevel(previous,level)
+    mutate(()=>({...previous,level}));setMapWorld(Math.floor((level-1)/10));setMessage('');show(null);redraw(i=>i+1)
   }
   const close=()=>{
     if(modalRef.current==='Victory'||modalRef.current==='Game Over')start(game.current.level)
@@ -145,7 +151,7 @@ export default function App() {
         return {...p,cleared:first?[...p.cleared,level]:p.cleared,unlocked:Math.max(p.unlocked,Math.min(50,level+1)),coins:p.coins+(first?25+level*3:10),gems:p.gems+(first&&level%10===0?10:0),tutorial:p.tutorial||level===1}
       });show('Victory')
     }
-    if(event==='lose') show('Game Over')
+    if(event==='lose'){checkpoint();show('Game Over')}
   }
   const command=(type:'attack'|'dash'|'heal')=>{
     if(modalRef.current)return
@@ -198,9 +204,10 @@ export default function App() {
     }
     const up=(e:KeyboardEvent)=>{keys.current.delete(e.key.toLowerCase())}
     const clear=()=>{keys.current.clear();hold.current=false;joystick.current={x:0,y:0};if(game.current.started&&!modalRef.current&&game.current.status==='playing')show('Paused')}
-    const onVisibility=()=>{if(document.hidden)clear()}
+    const onVisibility=()=>{if(document.hidden){checkpoint();clear()}}
+    window.addEventListener('pagehide',checkpoint)
     window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',clear);document.addEventListener('visibilitychange',onVisibility)
-    return ()=>{cancelAnimationFrame(frame);size.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',clear);document.removeEventListener('visibilitychange',onVisibility)}
+    return ()=>{cancelAnimationFrame(frame);size.disconnect();window.removeEventListener('pagehide',checkpoint);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',clear);document.removeEventListener('visibilitychange',onVisibility)}
   },[])
 
   const buy=(currency:'coins'|'gems',cost:number,update:(p:Save)=>Save,label:string)=>{
@@ -341,13 +348,13 @@ export default function App() {
         {nav.map(([name,icon,color],i)=><button key={name} aria-current={i===0?'page':undefined} onClick={()=>{if(i===0){show(null);canvas.current?.scrollIntoView({block:'nearest'})}else show(name)}} className={`flex min-h-[59px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-0.5 py-1.5 text-center text-sm leading-tight font-bold transition sm:min-h-[63px] ${i===0?'border-[#8658b8] bg-gradient-to-b from-[#432a62] to-[#2b1c43] text-[#fff0ff] shadow-[inset_0_0_13px_#ac70eb30]':'border-transparent text-[#d7c9e5] hover:border-[#55416b] hover:bg-[#2a1d3c]'}`}><span style={{color}}><Icon name={icon} size={22}/></span>{name}</button>)}
       </nav>
       </div>
-      <footer className="mt-3 flex flex-wrap items-center justify-between gap-1.5 px-1 text-sm text-[#bfaed5]"><span className="flex items-center gap-1.5"><Icon name="spark" size={14}/> Progress saved on this device</span><span>{save.cleared.length} / 50 levels completed</span></footer>
+      <footer className="mt-3 flex flex-wrap items-center justify-between gap-1.5 px-1 text-sm text-[#bfaed5]"><span className="flex items-center gap-1.5"><Icon name="spark" size={14}/> Level checkpoints saved on this device</span><span>{save.cleared.length} / 50 levels completed</span></footer>
     </main>
     {modal&&<Dialog title={modal==='Victory'?(allDone?'Adventure Complete!':'Level Complete!'):modal} close={close}>
       {modal==='Settings'&&<div className="grid gap-3">
         <Row icon="music" title="Music" detail="A gentle forest melody" action={<button className={secondary} role="switch" aria-checked={save.music} aria-label="Music" onClick={()=>toggle('music')}>{save.music?'On':'Off'}</button>}/>
         <Row icon="sound" title="Sound effects" detail="Spells, pickups and rewards" action={<button className={secondary} role="switch" aria-checked={save.sound} aria-label="Sound effects" onClick={()=>toggle('sound')}>{save.sound?'On':'Off'}</button>}/>
-        <p className="text-sm text-[#cfbfdf]">Progress and preferences are saved in this browser.</p>
+        <p className="text-sm text-[#cfbfdf]">Level checkpoints, progress, and preferences are stored in this browser.</p>
       </div>}
       {modal==='Controls'&&<div className="grid gap-3">
         <Row icon="keyboard" title="Move and run" detail="Drag the joystick or use WASD / arrow keys. Hold Shift or push the joystick to its edge to run."/>
@@ -359,7 +366,9 @@ export default function App() {
       {modal==='Paused'&&<div className="grid gap-3">
         <p className="mb-1 text-[#d3c0e5]">Take a breath. Ember will wait for you.</p>
         <button onClick={()=>show(null)} className={primary}><Icon name="play"/> Resume adventure</button>
-        <button onClick={()=>start(g.level)} className={secondary}><Icon name="reset"/> Restart Level {g.level}</button>
+        <button onClick={()=>announce(checkpoint()?'Level checkpoint saved.':'Unable to save in this browser.')} className={secondary}>Save Level {g.level}</button>
+        <p role="status" className="text-sm text-[#e1d1ed]">{message}</p>
+        <button onClick={()=>start(g.level,true)} className={secondary}><Icon name="reset"/> Restart Level {g.level}</button>
         <button onClick={()=>show('Settings')} className={secondary}><Icon name="settings"/> Settings</button>
       </div>}
       {(modal==='Victory'||modal==='Game Over')&&<div className="grid justify-items-center gap-3 text-center">
